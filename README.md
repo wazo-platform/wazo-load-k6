@@ -120,6 +120,24 @@ checks: the dashboards follow it.
 Members listen on host ports, so runs sharing a host need
 `LISTEN_PORT_BASE` ranges that do not overlap.
 
+## Mobile traffic profile
+
+`tools/har-profile.mjs` reads a HAR capture of the mobile app, with its
+websocket frames (`_webSocketMessages`, as mitmproxy and Chrome write them),
+and counts each kind of message: REST calls by route, wazo-websocketd ops
+and events, SIP over websocket by method and status.
+
+```sh
+node tools/har-profile.mjs --host engine.example.com profile app.har
+node tools/har-profile.mjs --host engine.example.com diff old.har new.har
+node tools/har-profile.mjs subscriptions app.har
+```
+
+`diff` prints, as a Markdown table, what an app version sends or receives
+differently from the previous one: a new subscription, a new polled route.
+`subscriptions` prints the wazo-websocketd events the app subscribes to, as JSON.
+`--host` drops what the OS and other apps send during the capture.
+
 ## Benchmarks
 
 Short benchmarks, a script each, that fail the run when slower than their
