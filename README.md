@@ -120,6 +120,65 @@ checks: the dashboards follow it.
 Members listen on host ports, so runs sharing a host need
 `LISTEN_PORT_BASE` ranges that do not overlap.
 
+## Flow replay
+
+`scripts/on-demand/replay-flows.js` has users do what a client's recorded
+tests did. A traffic capture cuts a test run into a flows file, one flow
+per test: the requests and websocketd messages the client sent, at their
+recorded pace.
+
+A flows file holds `flows`, each with:
+
+- `scenario`: the id `SCENARIOS` selects; `result`: only `pass` is replayed
+- `steps`, each at `at` seconds from the flow's start, one of:
+  - a request: `method`, `path`, `body`, `headers`, the recorded `status`,
+    and `login` on the one that creates the token
+  - `websocket`: the websocketd URL, with the frames to `send`, each at its
+    own `at`
+  - `sip`: where the client registered, not replayed
+- `values`: where each `{vN}` in a path, body or frame comes from, a
+  `path` in this replay's response to step `step`, or in websocketd event
+  `event`. A list item is taken by position (`items[1].uuid`) or by one
+  of its fields (`items[backend=wazo].uuid`)
+
+Every request waits for the token of the latest login before it, whatever its
+recorded time.
+
+```sh
+docker run --rm \
+  --volume "$PWD/flows:/flows:ro" \
+  --env WAZO_ENGINE=engine.example.com \
+  --env FLOWS=/flows/calling-flows.json \
+  --env USERS=100 \
+  wazoplatform/wazo-load-k6 run /scripts/on-demand/replay-flows.js
+```
+
+Required:
+
+| Variable      | Meaning              |
+| ------------- | -------------------- |
+| `WAZO_ENGINE` | engine host          |
+| `FLOWS`       | path of a flows file |
+
+Optional:
+
+| Variable                             | Default                       | Meaning                                                   |
+| ------------------------------------ | ----------------------------- | --------------------------------------------------------- |
+| `SCENARIOS`                          | every passing flow            | scenario ids to replay, comma-separated (`C-OUT-01,...`)  |
+| `PART`                               | `all`                         | `login`: up to the SIP registration, the client then idle |
+| `USERS`                              | `1`                           | users, each logged in by one VU at a time                 |
+| `VUS`, `ITERATIONS`                  | `USERS`                       | VUs and flows replayed, round-robin over the flows        |
+| `FIRST_USER`                         | `1`                           | first `{i}` of the username template                      |
+| `USERNAME_TEMPLATE`, `USER_PASSWORD` | `dev+user{i}@wazo.io`, secret | the stack's users                                         |
+| `REQUEST_TIMEOUT`                    | `15s`                         | how long a request waits, as the client would             |
+| `MAX_DURATION`                       | `10m`                         | when the run stops                                        |
+
+A step whose value never came is skipped and counted (`flow_skipped`),
+such as a contact list shorter than the recorded one; a websocketd event
+that never came is counted in `flow_event_lost`. Every websocketd message
+received is counted by event name, in messages (`flow_ws_received`) and
+bytes (`flow_ws_received_bytes`). SIP is not replayed.
+
 ## Benchmarks
 
 Short benchmarks, a script each, that fail the run when slower than their
