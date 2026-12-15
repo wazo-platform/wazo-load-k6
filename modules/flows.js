@@ -65,58 +65,75 @@ class Replay {
     this.engine = engine;
     this.credentials = credentials;
     this.timeout = timeout;
-    this.responses = flow.steps.map(() => deferred());
+    this.responses = new Map();
+    this.body = flow.body ?? flow.steps.length;
     let login = -1;
     this.sessions = flow.steps.map((step, index) => {
       const current = login;
       if (step.login) login = index;
       return current;
     });
-    this.events = new Map();
+    // Each repetition of the body has its own events: rounds[0] also holds
+    // the login's and the startup's
+    this.rounds = [new Map()];
     this.scenario = flow.scenario ?? flow.test;
   }
 
+  // The login and the startup play once, in round 0
+  roundOf(index, round) {
+    return index < this.body ? 0 : round;
+  }
+
+  response(index, round) {
+    const key = `${index}:${this.roundOf(index, round)}`;
+    if (!this.responses.has(key)) this.responses.set(key, deferred());
+    return this.responses.get(key);
+  }
+
   // null when the source never came: the step that needs it is skipped
-  async value(name) {
+  async value(name, round) {
     const source = this.flow.values[name];
     if (source.event) {
-      const json = await this.event(source.event);
+      const json = await this.event(source.event, round);
       return json === null ? null : at(json, source.path);
     }
-    const json = await this.responses[source.step].promise;
+    const json = await this.response(source.step, round).promise;
     return json === null ? null : at(json, source.path);
   }
 
-  event(name) {
-    if (!this.events.has(name)) {
+  event(name, round) {
+    const events = this.rounds[round];
+    if (!events.has(name)) {
       const waiting = deferred();
       const timer = setTimeout(() => {
         lost.add(1, { event: name });
         waiting.resolve(null);
       }, EVENT_WAIT_MS);
-      this.events.set(name, { ...waiting, timer });
+      events.set(name, { ...waiting, timer });
     }
-    return this.events.get(name).promise;
+    return events.get(name).promise;
   }
 
-  // A value comes from the first event of its name: a later one is ignored
+  // A value comes from the first event of its name in the round playing: a
+  // later one is ignored
   received(message) {
     if (message?.op !== "event") return;
     const name = message.data?.name;
-    const waiting = this.events.get(name);
+    const events = this.rounds[this.rounds.length - 1];
+    const waiting = events.get(name);
     if (!waiting) {
-      this.events.set(name, { promise: Promise.resolve(message) });
+      events.set(name, { promise: Promise.resolve(message) });
     } else if (waiting.resolve) {
       clearTimeout(waiting.timer);
       waiting.resolve(message);
-      this.events.set(name, { promise: waiting.promise });
+      events.set(name, { promise: waiting.promise });
     }
   }
 
-  async fill(template, escape) {
+  async fill(template, escape, round) {
     let filled = template;
     for (const [placeholder, name] of template.matchAll(PLACEHOLDER)) {
-      const found = await this.value(name);
+      const found = await this.value(name, round);
       if (found === null || found === undefined) return null;
       filled = filled.replace(placeholder, () => escape(String(found)));
     }
@@ -136,18 +153,22 @@ class Replay {
     return headers;
   }
 
-  async rest(index, step) {
+  async rest(index, step, round) {
     // Every request carries the token of the latest login before it, a
     // dependency no {vN} names
     const login = this.sessions[index];
-    const session = login === -1 ? {} : await this.responses[login].promise;
-    const path = session === null ? null : await this.fill(step.path, inUrl);
+    const session =
+      login === -1 ? {} : await this.response(login, round).promise;
+    const path =
+      session === null ? null : await this.fill(step.path, inUrl, round);
     const body =
-      step.body && path !== null ? await this.fill(step.body, inJson) : null;
+      step.body && path !== null
+        ? await this.fill(step.body, inJson, round)
+        : null;
     const name = step.path.split("?")[0];
     if (path === null || (step.body && body === null)) {
       skipped.add(1, { name });
-      this.responses[index].resolve(null);
+      this.response(index, round).resolve(null);
       return;
     }
     const response = await http.asyncRequest(
@@ -172,11 +193,12 @@ class Replay {
       // An empty or non-JSON body holds no value a later step can take
     }
     if (step.login && json) this.token = json.data.token;
-    this.responses[index].resolve(json);
+    this.response(index, round).resolve(json);
   }
 
-  async websocket(step, start, end) {
-    const url = await this.fill(step.websocket, inUrl);
+  // shift: seconds the round plays after the recorded time
+  async websocket(step, start, { round, shift, end }) {
+    const url = await this.fill(step.websocket, inUrl, round);
     if (url === null) {
       skipped.add(1, { name: "websocketd" });
       return;
@@ -197,8 +219,8 @@ class Replay {
     };
     socket.onopen = () => {
       for (const frame of step.send) {
-        this.later(frame.at, start, async () => {
-          const data = await this.fill(frame.data, inJson);
+        this.later(frame.at + shift, start, async () => {
+          const data = await this.fill(frame.data, inJson, round);
           if (data === null) skipped.add(1, { name: frame.message });
           else socket.send(data);
         });
@@ -214,29 +236,48 @@ class Replay {
     });
   }
 
-  // Each step at its recorded time; resolves once the last one is done and
-  // the websockets held until the flow's end
-  async play() {
+  // Each step at its recorded time, the body `repeat` times back to back on
+  // the same login; resolves once the last step is done and the websockets
+  // held until the end
+  async play(repeat) {
     const { steps } = this.flow;
+    // No step of the test's own: nothing to repeat
+    if (this.body === steps.length) repeat = 1;
     const end = Math.max(0, ...steps.map((step) => step.at)) + 1;
+    const span = this.body < steps.length ? end - steps[this.body].at : 0;
+    const finish = end + (repeat - 1) * span;
     const start = Date.now();
-    const runs = steps.map((step, index) => {
-      if (step.sip) return Promise.resolve();
-      if (step.websocket) {
-        return this.later(step.at, start, () =>
-          this.websocket(step, start, end),
-        );
+    const runs = [];
+    for (let round = 1; round < repeat; round++) {
+      const at = steps[this.body].at + round * span;
+      runs.push(this.later(at, start, () => this.rounds.push(new Map())));
+    }
+    steps.forEach((step, index) => {
+      if (step.sip) return;
+      const rounds = index < this.body ? 1 : repeat;
+      for (let round = 0; round < rounds; round++) {
+        const shift = round * span;
+        const play = step.websocket
+          ? () =>
+              this.websocket(step, start, {
+                round,
+                shift,
+                end: index < this.body ? finish : end + shift,
+              })
+          : () => this.rest(index, step, round);
+        runs.push(this.later(step.at + shift, start, play));
       }
-      return this.later(step.at, start, () => this.rest(index, step));
     });
     await Promise.all(runs);
-    await this.later(end, start, () => {});
-    for (const { timer } of this.events.values()) {
-      if (timer) clearTimeout(timer);
+    await this.later(finish, start, () => {});
+    for (const events of this.rounds) {
+      for (const { timer } of events.values()) {
+        if (timer) clearTimeout(timer);
+      }
     }
   }
 }
 
-export function playFlow(flow, engine, credentials, { timeout }) {
-  return new Replay(flow, engine, credentials, timeout).play();
+export function playFlow(flow, engine, credentials, { timeout, repeat = 1 }) {
+  return new Replay(flow, engine, credentials, timeout).play(repeat);
 }
