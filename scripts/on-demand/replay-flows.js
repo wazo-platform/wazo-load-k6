@@ -39,6 +39,12 @@ const flows = JSON.parse(open(flowsPath)).flows.filter(
 if (flows.length === 0) {
   throw new Error(`no passing flow in ${flowsPath} for ${scenarioIds}`);
 }
+const repeat = Number(__ENV.REPEAT || 1);
+const unmarked = flows.filter((flow) => flow.body === undefined);
+if (repeat > 1 && unmarked.length > 0) {
+  const names = unmarked.map((flow) => flow.scenario ?? flow.test);
+  throw new Error(`REPEAT needs each flow's body, none in ${names}`);
+}
 
 export const options = {
   insecureSkipTLSVerify: true,
@@ -83,6 +89,6 @@ export default async function () {
       username: usernameTemplate.replaceAll("{i}", String(user)),
       password: userPassword,
     },
-    { timeout: requestTimeout },
+    { timeout: requestTimeout, repeat },
   );
 }
