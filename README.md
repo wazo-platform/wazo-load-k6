@@ -147,6 +147,11 @@ A flows file holds `flows`, each with:
 Every request waits for the token of the latest login before it, whatever its
 recorded time.
 
+Before the load, each external app a flow read with success
+(`GET /api/confd/1.1/users/{uuid}/external/apps/{name}`, 200) is created
+with an empty configuration in the users' tenant, unless it exists. This
+takes `WAZO_ADMIN_USERNAME` and `WAZO_ADMIN_PASSWORD`.
+
 An iteration is one session: the steps before `body` play once, then the
 body `REPEAT` times back to back on the same login and websocketd
 connection, each repetition taking its values from its own responses and
@@ -171,16 +176,17 @@ Required:
 
 Optional:
 
-| Variable                             | Default                       | Meaning                                                              |
-| ------------------------------------ | ----------------------------- | -------------------------------------------------------------------- |
-| `SCENARIOS`                          | every passing flow            | scenario ids to replay, comma-separated (`C-OUT-01,...`)             |
-| `USERS`                              | `1`                           | users, each logged in by one VU at a time                            |
-| `VUS`, `ITERATIONS`                  | `USERS`                       | VUs (at most `USERS`) and flows replayed, round-robin over the flows |
-| `FIRST_USER`                         | `1`                           | first `{i}` of the username template                                 |
-| `USERNAME_TEMPLATE`, `USER_PASSWORD` | `dev+user{i}@wazo.io`, secret | the stack's users                                                    |
-| `REQUEST_TIMEOUT`                    | `15s`                         | how long a request waits, as the client would                        |
-| `REPEAT`                             | `1`                           | body repetitions per session, every flow needing a `body`            |
-| `MAX_DURATION`                       | `10m`                         | when the run stops                                                   |
+| Variable                                     | Default                       | Meaning                                                              |
+| -------------------------------------------- | ----------------------------- | -------------------------------------------------------------------- |
+| `SCENARIOS`                                  | every passing flow            | scenario ids to replay, comma-separated (`C-OUT-01,...`)             |
+| `USERS`                                      | `1`                           | users, each logged in by one VU at a time                            |
+| `VUS`, `ITERATIONS`                          | `USERS`                       | VUs (at most `USERS`) and flows replayed, round-robin over the flows |
+| `FIRST_USER`                                 | `1`                           | first `{i}` of the username template                                 |
+| `USERNAME_TEMPLATE`, `USER_PASSWORD`         | `dev+user{i}@wazo.io`, secret | the stack's users                                                    |
+| `REQUEST_TIMEOUT`                            | `15s`                         | how long a request waits, as the client would                        |
+| `REPEAT`                                     | `1`                           | body repetitions per session, every flow needing a `body`            |
+| `MAX_DURATION`                               | `10m`                         | when the run stops                                                   |
+| `WAZO_ADMIN_USERNAME`, `WAZO_ADMIN_PASSWORD` | none                          | admin creating the external apps the flows read                      |
 
 A step whose value never came is skipped and counted (`flow_skipped`),
 such as a contact list shorter than the recorded one; a websocketd event

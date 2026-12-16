@@ -6,7 +6,12 @@
 // requests at their recorded pace.
 
 import exec from "k6/execution";
+import http from "k6/http";
 import { playFlow } from "../../modules/flows.js";
+import { createToken } from "../../modules/wazo.js";
+
+const USER_EXTERNAL_APP =
+  /^\/api\/confd\/1\.1\/users\/[^/]+\/external\/apps\/([^/?{]+)/;
 
 const engine = __ENV.WAZO_ENGINE;
 const flowsPath = __ENV.FLOWS;
@@ -81,6 +86,48 @@ export const options = {
     flow_skipped: ["count==0"],
   },
 };
+
+// The external apps a flow read with success, which a fresh stack lacks
+function externalAppsRead() {
+  const names = new Set();
+  for (const flow of flows) {
+    for (const step of flow.steps) {
+      const name = USER_EXTERNAL_APP.exec(step.path ?? "")?.[1];
+      if (name && step.method === "GET" && step.status === 200) names.add(name);
+    }
+  }
+  return [...names];
+}
+
+export function setup() {
+  const names = externalAppsRead();
+  if (names.length === 0) return;
+  const admin = __ENV.WAZO_ADMIN_USERNAME;
+  const adminPassword = __ENV.WAZO_ADMIN_PASSWORD;
+  if (!admin || !adminPassword) {
+    throw new Error(
+      `WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to create ${names}`,
+    );
+  }
+  const username = usernameTemplate.replaceAll("{i}", String(firstUser));
+  const tenant = createToken(engine, username, userPassword).metadata
+    .tenant_uuid;
+  const headers = {
+    "Content-Type": "application/json",
+    "Wazo-Tenant": tenant,
+    "X-Auth-Token": createToken(engine, admin, adminPassword).token,
+  };
+  for (const name of names) {
+    const url = `https://${engine}/api/confd/1.1/external/apps/${name}`;
+    if (http.get(url, { headers }).status === 200) continue;
+    const created = http.post(url, JSON.stringify({ configuration: {} }), {
+      headers,
+    });
+    if (created.status !== 201) {
+      throw new Error(`external app ${name}: HTTP ${created.status}`);
+    }
+  }
+}
 
 export default async function () {
   const iteration = exec.scenario.iterationInTest;
