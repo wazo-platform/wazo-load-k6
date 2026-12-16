@@ -120,6 +120,84 @@ checks: the dashboards follow it.
 Members listen on host ports, so runs sharing a host need
 `LISTEN_PORT_BASE` ranges that do not overlap.
 
+## Flow replay
+
+`scripts/on-demand/replay-flows.js` has users do what a client's recorded
+tests did. A traffic capture cuts a test run into a flows file, one flow
+per test: the requests and websocketd messages the client sent, at their
+recorded pace.
+
+A flows file holds `tenantSettings`, the requests (`method`, `path`,
+`body`) that create the tenant settings the recording ran with, and
+`flows`, each with:
+
+- `scenario`: the id `SCENARIOS` selects; `result`: only `pass` is replayed
+- `body`: the index of the first step of the test's own part, after its
+  login and the client's startup: `REPEAT` plays from there again. The
+  number of steps when that part sent nothing: the flow then plays once
+- `steps`, each at `at` seconds from the flow's start, one of:
+  - a request: `method`, `path`, `body`, `headers`, the recorded `status`,
+    and `login` on the one that creates the token
+  - `websocket`: the websocketd URL, with the frames to `send`, each at its
+    own `at`
+  - `sip`: where the client registered, not replayed
+- `values`: where each `{vN}` in a path, body or frame comes from, a
+  `path` in this replay's response to step `step`, or in websocketd event
+  `event`. A list item is taken by position (`items[1].uuid`) or by one
+  of its fields (`items[backend=wazo].uuid`)
+
+Every request waits for the token of the latest login before it, whatever its
+recorded time. A request also waits for the answer to the request before it on
+the same path when either one is a write (not a `GET`), as a client sends a
+retry after a conflict; two reads overlap as recorded.
+
+Before the load, each request of `tenantSettings` is sent in the users'
+tenant, as written, and any answer but a 2xx stops the run: the stack must
+not have these settings yet. This takes `WAZO_ADMIN_USERNAME` and
+`WAZO_ADMIN_PASSWORD`.
+
+An iteration is one session: the steps before `body` play once, then the
+body `REPEAT` times back to back on the same login and websocketd
+connection, each repetition taking its values from its own responses and
+events. `ITERATIONS` counts logins, `ITERATIONS × REPEAT` the bodies
+played. The token is not refreshed: a session must end before it expires.
+
+```sh
+docker run --rm \
+  --volume "$PWD/flows:/flows:ro" \
+  --env WAZO_ENGINE=engine.example.com \
+  --env FLOWS=/flows/calling-flows.json \
+  --env USERS=100 \
+  wazoplatform/wazo-load-k6 run /scripts/on-demand/replay-flows.js
+```
+
+Required:
+
+| Variable      | Meaning              |
+| ------------- | -------------------- |
+| `WAZO_ENGINE` | engine host          |
+| `FLOWS`       | path of a flows file |
+
+Optional:
+
+| Variable                                     | Default                       | Meaning                                                   |
+| -------------------------------------------- | ----------------------------- | --------------------------------------------------------- |
+| `SCENARIOS`                                  | every passing flow            | scenario ids to replay, comma-separated (`C-OUT-01,...`)  |
+| `USERS`                                      | `1`                           | concurrent users, each played by its own VU               |
+| `ITERATIONS`                                 | `USERS`                       | sessions played, round-robin over the flows               |
+| `FIRST_USER`                                 | `1`                           | first `{i}` of the username template                      |
+| `USERNAME_TEMPLATE`, `USER_PASSWORD`         | `dev+user{i}@wazo.io`, secret | the stack's users                                         |
+| `REQUEST_TIMEOUT`                            | `15s`                         | how long a request waits, as the client would             |
+| `REPEAT`                                     | `1`                           | body repetitions per session, every flow needing a `body` |
+| `MAX_DURATION`                               | `10m`                         | when the run stops                                        |
+| `WAZO_ADMIN_USERNAME`, `WAZO_ADMIN_PASSWORD` | none                          | admin creating the flows file's `tenantSettings`          |
+
+A step whose value never came is skipped and counted (`flow_skipped`),
+such as a contact list shorter than the recorded one; a websocketd event
+that never came is counted in `flow_event_lost`. Every websocketd message
+received is counted by event name, in messages (`flow_ws_received`) and
+bytes (`flow_ws_received_bytes`). SIP is not replayed.
+
 ## Benchmarks
 
 Short benchmarks, a script each, that fail the run when slower than their
