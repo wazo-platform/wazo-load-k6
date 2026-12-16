@@ -127,7 +127,8 @@ tests did. A traffic capture cuts a test run into a flows file, one flow
 per test: the requests and websocketd messages the client sent, at their
 recorded pace.
 
-A flows file holds `flows`, each with:
+A flows file holds `setup`, the tenant settings the recording ran with, each
+a `body` to POST to its `path`, and `flows`, each with:
 
 - `scenario`: the id `SCENARIOS` selects; `result`: only `pass` is replayed
 - `body`: the index of the first step of the test's own part, after its
@@ -149,14 +150,10 @@ recorded time. A request also waits for the answer to the request before it on
 the same path when either one is a write (not a `GET`), as a client sends a
 retry after a conflict; two reads overlap as recorded.
 
-Before the load, each tenant setting a flow read with success is created in
-the users' tenant, unless it exists. This takes `WAZO_ADMIN_USERNAME` and
+Before the load, each entry of `setup` is created in the users' tenant
+unless it exists: a `GET` of its `path`, then on any other answer than 200
+a `POST` of its `body` there. This takes `WAZO_ADMIN_USERNAME` and
 `WAZO_ADMIN_PASSWORD`.
-
-| Read with a 200                                            | Created                                                       |
-| ---------------------------------------------------------- | ------------------------------------------------------------- |
-| `GET /api/confd/1.1/users/{uuid}/external/apps/{name}`     | that external app, with an empty configuration                |
-| `GET /api/auth/0.1/users/{uuid}/external/mobile/sender_id` | a mobile push config with a sender id and no push credentials |
 
 An iteration is one session: the steps before `body` play once, then the
 body `REPEAT` times back to back on the same login and websocketd
@@ -192,7 +189,7 @@ Optional:
 | `REQUEST_TIMEOUT`                            | `15s`                         | how long a request waits, as the client would                        |
 | `REPEAT`                                     | `1`                           | body repetitions per session, every flow needing a `body`            |
 | `MAX_DURATION`                               | `10m`                         | when the run stops                                                   |
-| `WAZO_ADMIN_USERNAME`, `WAZO_ADMIN_PASSWORD` | none                          | admin creating the tenant settings the flows read                    |
+| `WAZO_ADMIN_USERNAME`, `WAZO_ADMIN_PASSWORD` | none                          | admin creating the flows file's `setup`                              |
 
 A step whose value never came is skipped and counted (`flow_skipped`),
 such as a contact list shorter than the recorded one; a websocketd event

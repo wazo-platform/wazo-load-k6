@@ -10,24 +10,6 @@ import http from "k6/http";
 import { playFlow } from "../../modules/flows.js";
 import { createToken } from "../../modules/wazo.js";
 
-const TENANT_SETTINGS = [
-  {
-    read: /^\/api\/confd\/1\.1\/users\/[^/]+\/external\/apps\/([^/?{]+)/,
-    create: (name) => [
-      `/api/confd/1.1/external/apps/${name}`,
-      { configuration: {} },
-    ],
-  },
-  {
-    read: /^\/api\/auth\/0\.1\/users\/[^/]+\/external\/mobile\/sender_id/,
-    // No push credentials: the load registers a recorded device's push token
-    create: () => [
-      "/api/auth/0.1/external/mobile/config",
-      { fcm_sender_id: "1" },
-    ],
-  },
-];
-
 const engine = __ENV.WAZO_ENGINE;
 const flowsPath = __ENV.FLOWS;
 if (!engine || !flowsPath) {
@@ -54,7 +36,10 @@ const requestTimeout = __ENV.REQUEST_TIMEOUT || "15s";
 // A failed run stopped early: its flow is not what the client does. A test
 // that never reaches the stack, such as a launcher icon switch, has nothing
 // to replay
-const flows = JSON.parse(open(flowsPath)).flows.filter(
+const flowsFile = JSON.parse(open(flowsPath));
+// Tenant settings the recorded client read, each a body to POST to its path
+const tenantSetup = flowsFile.setup ?? [];
+const flows = flowsFile.flows.filter(
   (flow) =>
     flow.result === "pass" &&
     flow.steps.length > 0 &&
@@ -102,29 +87,12 @@ export const options = {
   },
 };
 
-// The tenant settings a flow read with success, which a fresh stack lacks:
-// path read -> path and body of the setting to create
-function settingsRead() {
-  const settings = new Map();
-  for (const flow of flows) {
-    for (const step of flow.steps) {
-      if (step.method !== "GET" || step.status !== 200) continue;
-      for (const { read, create } of TENANT_SETTINGS) {
-        const match = read.exec(step.path);
-        if (match) settings.set(...create(match[1]));
-      }
-    }
-  }
-  return settings;
-}
-
 export function setup() {
-  const settings = settingsRead();
-  if (settings.size === 0) return;
+  if (tenantSetup.length === 0) return;
   const admin = __ENV.WAZO_ADMIN_USERNAME;
   const adminPassword = __ENV.WAZO_ADMIN_PASSWORD;
   if (!admin || !adminPassword) {
-    const paths = [...settings.keys()];
+    const paths = tenantSetup.map(({ path }) => path);
     throw new Error(
       `WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to create ${paths}`,
     );
@@ -137,7 +105,7 @@ export function setup() {
     "Wazo-Tenant": tenant,
     "X-Auth-Token": createToken(engine, admin, adminPassword).token,
   };
-  for (const [path, body] of settings) {
+  for (const { path, body } of tenantSetup) {
     const url = `https://${engine}${path}`;
     if (http.get(url, { headers }).status === 200) continue;
     const created = http.post(url, JSON.stringify(body), { headers });
