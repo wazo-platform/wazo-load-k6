@@ -258,7 +258,13 @@ class Replay {
     const { steps } = this.flow;
     // No step of the test's own: nothing to repeat
     if (this.body === steps.length) repeat = 1;
-    const end = Math.max(0, ...steps.map((step) => step.at)) + 1;
+    // A websocket's last message, such as an unregistration, may come after
+    // the last step opened
+    const times = steps.flatMap((step) => [
+      step.at,
+      ...(step.send ?? []).map((message) => message.at),
+    ]);
+    const end = Math.max(0, ...times) + 1;
     const span = this.body < steps.length ? end - steps[this.body].at : 0;
     const finish = end + (repeat - 1) * span;
     const start = Date.now();
