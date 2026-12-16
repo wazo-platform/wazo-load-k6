@@ -145,7 +145,9 @@ A flows file holds `flows`, each with:
   of its fields (`items[backend=wazo].uuid`)
 
 Every request waits for the token of the latest login before it, whatever its
-recorded time.
+recorded time. A request also waits for the answer to the request before it on
+the same path when either one is a write (not a `GET`), as a client sends a
+retry after a conflict; two reads overlap as recorded.
 
 Before the load, each tenant setting a flow read with success is created in
 the users' tenant, unless it exists. This takes `WAZO_ADMIN_USERNAME` and
