@@ -147,7 +147,9 @@ A flows file holds `tenantSettings`, the requests (`method`, `path`,
   of its fields (`items[backend=wazo].uuid`)
 
 Every request waits for the token of the latest login before it, whatever its
-recorded time.
+recorded time. A request also waits for the answer to the request before it on
+the same path when either one is a write (not a `GET`), as a client sends a
+retry after a conflict; two reads overlap as recorded.
 
 Before the load, each request of `tenantSettings` is sent in the users'
 tenant, as written, and any answer but a 2xx stops the run: the stack must

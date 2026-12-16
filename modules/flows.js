@@ -73,6 +73,19 @@ class Replay {
       if (step.login) login = index;
       return current;
     });
+    // A client waits for a write's answer before it sends another request to
+    // the same path, such as a retry after a conflict; reads overlap freely
+    const latest = new Map();
+    this.writesBefore = flow.steps.map((step, index) => {
+      if (!step.method) return -1;
+      const path = step.path.split("?")[0];
+      const previous = latest.get(path);
+      latest.set(path, index);
+      if (previous === undefined) return -1;
+      const isWrite = (method) => method !== "GET";
+      const writes = [step.method, flow.steps[previous].method];
+      return writes.some(isWrite) ? previous : -1;
+    });
     // Each repetition of the body has its own events: rounds[0] also holds
     // the login's and the startup's
     this.rounds = [new Map()];
@@ -159,6 +172,8 @@ class Replay {
     const login = this.sessions[index];
     const session =
       login === -1 ? {} : await this.response(login, round).promise;
+    const write = this.writesBefore[index];
+    if (write !== -1) await this.response(write, round).promise;
     const path =
       session === null ? null : await this.fill(step.path, inUrl, round);
     const body =
