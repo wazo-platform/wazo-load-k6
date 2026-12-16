@@ -6,7 +6,9 @@
 // requests at their recorded pace.
 
 import exec from "k6/execution";
+import http from "k6/http";
 import { playFlow } from "../../modules/flows.js";
+import { createToken } from "../../modules/wazo.js";
 
 const engine = __ENV.WAZO_ENGINE;
 const flowsPath = __ENV.FLOWS;
@@ -30,7 +32,10 @@ const requestTimeout = __ENV.REQUEST_TIMEOUT || "15s";
 // A failed run stopped early: its flow is not what the client does. A test
 // that never reaches the stack, such as a launcher icon switch, has nothing
 // to replay
-const flows = JSON.parse(open(flowsPath)).flows.filter(
+const flowsFile = JSON.parse(open(flowsPath));
+// Requests that create the tenant settings the recorded client read
+const tenantSettings = flowsFile.tenantSettings;
+const flows = flowsFile.flows.filter(
   (flow) =>
     flow.result === "pass" &&
     flow.steps.length > 0 &&
@@ -77,6 +82,35 @@ export const options = {
     flow_skipped: ["count==0"],
   },
 };
+
+export function setup() {
+  if (tenantSettings.length === 0) return;
+  const admin = __ENV.WAZO_ADMIN_USERNAME;
+  const adminPassword = __ENV.WAZO_ADMIN_PASSWORD;
+  if (!admin || !adminPassword) {
+    const paths = tenantSettings.map(({ path }) => path);
+    throw new Error(
+      `WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to create ${paths}`,
+    );
+  }
+  const username = usernameTemplate.replaceAll("{i}", String(firstUser));
+  const tenant = createToken(engine, username, userPassword).metadata
+    .tenant_uuid;
+  const headers = {
+    "Content-Type": "application/json",
+    "Wazo-Tenant": tenant,
+    "X-Auth-Token": createToken(engine, admin, adminPassword).token,
+  };
+  for (const { method, path, body } of tenantSettings) {
+    const url = `https://${engine}${path}`;
+    const response = http.request(method, url, JSON.stringify(body), {
+      headers,
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(`${method} ${path}: HTTP ${response.status}`);
+    }
+  }
+}
 
 export default async function () {
   const iteration = exec.scenario.iterationInTest;

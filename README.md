@@ -127,7 +127,9 @@ tests did. A traffic capture cuts a test run into a flows file, one flow
 per test: the requests and websocketd messages the client sent, at their
 recorded pace.
 
-A flows file holds `flows`, each with:
+A flows file holds `tenantSettings`, the requests (`method`, `path`,
+`body`) that create the tenant settings the recording ran with, and
+`flows`, each with:
 
 - `scenario`: the id `SCENARIOS` selects; `result`: only `pass` is replayed
 - `body`: the index of the first step of the test's own part, after its
@@ -146,6 +148,11 @@ A flows file holds `flows`, each with:
 
 Every request waits for the token of the latest login before it, whatever its
 recorded time.
+
+Before the load, each request of `tenantSettings` is sent in the users'
+tenant, as written, and any answer but a 2xx stops the run: the stack must
+not have these settings yet. This takes `WAZO_ADMIN_USERNAME` and
+`WAZO_ADMIN_PASSWORD`.
 
 An iteration is one session: the steps before `body` play once, then the
 body `REPEAT` times back to back on the same login and websocketd
@@ -171,16 +178,17 @@ Required:
 
 Optional:
 
-| Variable                             | Default                       | Meaning                                                   |
-| ------------------------------------ | ----------------------------- | --------------------------------------------------------- |
-| `SCENARIOS`                          | every passing flow            | scenario ids to replay, comma-separated (`C-OUT-01,...`)  |
-| `USERS`                              | `1`                           | concurrent users, each played by its own VU               |
-| `ITERATIONS`                         | `USERS`                       | sessions played, round-robin over the flows               |
-| `FIRST_USER`                         | `1`                           | first `{i}` of the username template                      |
-| `USERNAME_TEMPLATE`, `USER_PASSWORD` | `dev+user{i}@wazo.io`, secret | the stack's users                                         |
-| `REQUEST_TIMEOUT`                    | `15s`                         | how long a request waits, as the client would             |
-| `REPEAT`                             | `1`                           | body repetitions per session, every flow needing a `body` |
-| `MAX_DURATION`                       | `10m`                         | when the run stops                                        |
+| Variable                                     | Default                       | Meaning                                                   |
+| -------------------------------------------- | ----------------------------- | --------------------------------------------------------- |
+| `SCENARIOS`                                  | every passing flow            | scenario ids to replay, comma-separated (`C-OUT-01,...`)  |
+| `USERS`                                      | `1`                           | concurrent users, each played by its own VU               |
+| `ITERATIONS`                                 | `USERS`                       | sessions played, round-robin over the flows               |
+| `FIRST_USER`                                 | `1`                           | first `{i}` of the username template                      |
+| `USERNAME_TEMPLATE`, `USER_PASSWORD`         | `dev+user{i}@wazo.io`, secret | the stack's users                                         |
+| `REQUEST_TIMEOUT`                            | `15s`                         | how long a request waits, as the client would             |
+| `REPEAT`                                     | `1`                           | body repetitions per session, every flow needing a `body` |
+| `MAX_DURATION`                               | `10m`                         | when the run stops                                        |
+| `WAZO_ADMIN_USERNAME`, `WAZO_ADMIN_PASSWORD` | none                          | admin creating the flows file's `tenantSettings`          |
 
 A step whose value never came is skipped and counted (`flow_skipped`),
 such as a contact list shorter than the recorded one; a websocketd event
