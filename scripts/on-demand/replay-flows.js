@@ -19,13 +19,9 @@ const scenarioIds = (__ENV.SCENARIOS || "")
   .split(",")
   .map((id) => id.trim())
   .filter(Boolean);
+// One VU per user: a second login of the same user can end the first's
+// session, as a mobile login does
 const users = Number(__ENV.USERS || 1);
-const vus = Number(__ENV.VUS || users);
-// A second login of the same user can end the first's session, as a mobile
-// login does
-if (vus > users) {
-  throw new Error(`VUS=${vus} would share USERS=${users}: one user per VU`);
-}
 const usernameTemplate = __ENV.USERNAME_TEMPLATE || "dev+user{i}@wazo.io";
 const userPassword = __ENV.USER_PASSWORD || "secret";
 const firstUser = Number(__ENV.FIRST_USER || 1);
@@ -76,7 +72,7 @@ export const options = {
   scenarios: {
     flows: {
       executor: "shared-iterations",
-      vus,
+      vus: users,
       iterations: Number(__ENV.ITERATIONS || users),
       maxDuration: __ENV.MAX_DURATION || "10m",
     },
