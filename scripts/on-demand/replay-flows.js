@@ -10,8 +10,23 @@ import http from "k6/http";
 import { playFlow } from "../../modules/flows.js";
 import { createToken } from "../../modules/wazo.js";
 
-const USER_EXTERNAL_APP =
-  /^\/api\/confd\/1\.1\/users\/[^/]+\/external\/apps\/([^/?{]+)/;
+const TENANT_SETTINGS = [
+  {
+    read: /^\/api\/confd\/1\.1\/users\/[^/]+\/external\/apps\/([^/?{]+)/,
+    create: (name) => [
+      `/api/confd/1.1/external/apps/${name}`,
+      { configuration: {} },
+    ],
+  },
+  {
+    read: /^\/api\/auth\/0\.1\/users\/[^/]+\/external\/mobile\/sender_id/,
+    // No push credentials: the load registers a recorded device's push token
+    create: () => [
+      "/api/auth/0.1/external/mobile/config",
+      { fcm_sender_id: "1" },
+    ],
+  },
+];
 
 const engine = __ENV.WAZO_ENGINE;
 const flowsPath = __ENV.FLOWS;
@@ -87,26 +102,31 @@ export const options = {
   },
 };
 
-// The external apps a flow read with success, which a fresh stack lacks
-function externalAppsRead() {
-  const names = new Set();
+// The tenant settings a flow read with success, which a fresh stack lacks:
+// path read -> path and body of the setting to create
+function settingsRead() {
+  const settings = new Map();
   for (const flow of flows) {
     for (const step of flow.steps) {
-      const name = USER_EXTERNAL_APP.exec(step.path ?? "")?.[1];
-      if (name && step.method === "GET" && step.status === 200) names.add(name);
+      if (step.method !== "GET" || step.status !== 200) continue;
+      for (const { read, create } of TENANT_SETTINGS) {
+        const match = read.exec(step.path);
+        if (match) settings.set(...create(match[1]));
+      }
     }
   }
-  return [...names];
+  return settings;
 }
 
 export function setup() {
-  const names = externalAppsRead();
-  if (names.length === 0) return;
+  const settings = settingsRead();
+  if (settings.size === 0) return;
   const admin = __ENV.WAZO_ADMIN_USERNAME;
   const adminPassword = __ENV.WAZO_ADMIN_PASSWORD;
   if (!admin || !adminPassword) {
+    const paths = [...settings.keys()];
     throw new Error(
-      `WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to create ${names}`,
+      `WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to create ${paths}`,
     );
   }
   const username = usernameTemplate.replaceAll("{i}", String(firstUser));
@@ -117,14 +137,12 @@ export function setup() {
     "Wazo-Tenant": tenant,
     "X-Auth-Token": createToken(engine, admin, adminPassword).token,
   };
-  for (const name of names) {
-    const url = `https://${engine}/api/confd/1.1/external/apps/${name}`;
+  for (const [path, body] of settings) {
+    const url = `https://${engine}${path}`;
     if (http.get(url, { headers }).status === 200) continue;
-    const created = http.post(url, JSON.stringify({ configuration: {} }), {
-      headers,
-    });
+    const created = http.post(url, JSON.stringify(body), { headers });
     if (created.status !== 201) {
-      throw new Error(`external app ${name}: HTTP ${created.status}`);
+      throw new Error(`${path}: HTTP ${created.status}`);
     }
   }
 }
