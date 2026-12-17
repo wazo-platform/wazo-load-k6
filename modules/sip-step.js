@@ -37,9 +37,13 @@ function decision(messages, number, invitedAt) {
   return { status: Number(answer.message.slice(0, 3)), after };
 }
 
-function peerAgents(replay, step, parties) {
+// Every party of the step: one in a call, or a transfer's target
+function peerAgents(replay, step) {
+  const parties = [...step.send, ...step.receive]
+    .map((message) => message.party)
+    .filter((party) => party !== undefined);
   const peers = new Map();
-  for (const party of new Set(parties.values())) {
+  for (const party of new Set(parties)) {
     const account = replay.sipAccounts.peers[party - 1];
     const url = `/api/asterisk/ws?userUuid=${inUrl(account.uuid)}`;
     const peer = new SipWebSocket(`wss://${replay.engine}${url}`, {
@@ -105,7 +109,7 @@ export async function playSipStep(replay, step, start, held) {
   });
   const credentials = Boolean(username && password);
   const parties = callParties(step);
-  const peers = credentials ? peerAgents(replay, step, parties) : new Map();
+  const peers = credentials ? peerAgents(replay, step) : new Map();
   for (const sent of step.send) {
     replay.later(sent.at + shift, start, async () => {
       if (!credentials) {
@@ -116,6 +120,9 @@ export async function playSipStep(replay, step, start, held) {
       }
       if (sent.party === undefined) return agent.play(sent);
       const { peer, extension } = peers.get(sent.party);
+      if (sent.message === "REFER") {
+        return agent.transfer(sent.call, { to: extension });
+      }
       await Promise.all([agent.registered, peer.registered]);
       const caller = replay.sipAccounts.extension;
       peer.expect(

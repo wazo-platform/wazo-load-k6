@@ -9,6 +9,11 @@ import { random } from "./sip-message.js";
 
 const tagOf = (header) => /;tag=([^;>\s]+)/.exec(header ?? "")?.[1] ?? null;
 const uriOf = (header) => /<([^>]+)>/.exec(header ?? "")?.[1];
+const ANSWERED = {
+  sendonly: "recvonly",
+  recvonly: "sendonly",
+  inactive: "inactive",
+};
 
 export class SipWebSocketCall {
   // to: the other side's address; target: where requests in the call go;
@@ -64,10 +69,13 @@ export class SipWebSocketCall {
     return this.description(direction, "actpass", "0");
   }
 
-  // To the received offer, on its media line
-  answer() {
-    const mid = /^a=mid:(\S+)/m.exec(this.invite.body)?.[1] ?? "0";
-    return this.description("sendrecv", "active", mid);
+  // To a received offer, on its media line: a hold is answered as held
+  answer(invite) {
+    const mid = /^a=mid:(\S+)/m.exec(invite.body)?.[1] ?? "0";
+    const offered = /^a=(sendrecv|sendonly|recvonly|inactive)\s*$/m.exec(
+      invite.body,
+    )?.[1];
+    return this.description(ANSWERED[offered] ?? "sendrecv", "active", mid);
   }
 
   description(direction, setup, mid) {

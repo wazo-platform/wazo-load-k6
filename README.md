@@ -150,7 +150,9 @@ A flows file holds `tenantSettings`, the requests (`method`, `path`,
     (`sendonly` holds, `sendrecv` resumes). The first final answer to that
     `INVITE` by the side that did not place the call holds `call` too. The
     messages `receive`d hold what a party did: its `INVITE`, `CANCEL` and
-    `BYE`. Each `ACK` is the replay's
+    `BYE`. A `REFER` holds where the transfer sends the call: a `party`
+    (blind), or the number of the client's other call it `replaces`
+    (attended). Each `ACK` is the replay's
 - `values`: where each `{vN}` in a path, body or frame comes from, a
   `path` in this replay's response to step `step`, or in websocketd event
   `event`. A list item is taken by position (`items[1].uuid`) or by one
@@ -232,9 +234,13 @@ client received from that party: it calls the replayed user's extension,
 cancels and hangs up when the party did, and answers a call the client
 placed as the party did, as long after its `INVITE`. The replayed user
 answers a call as the client did: it rings (`180`), then takes it (`200`)
-or declines it as long after its arrival. A call to a party is checked for
-a final answer; an expected call is checked for arriving
-(`sip incoming INVITE`). Each re-`INVITE` and `BYE` is checked for a 2xx.
+or declines it as long after its arrival. A call nobody expects, such as
+the one a blind transfer sends to its target, rings unanswered. A call to a
+party is checked for a final answer; an expected call is checked for
+arriving (`sip incoming INVITE`). Each re-`INVITE`, `REFER` and `BYE` is
+checked for a 2xx. Within a call, a `NOTIFY` (a transfer's progress) is
+answered `200`, and a re-`INVITE` from the stack is accepted, its hold
+answered as held.
 
 ## Benchmarks
 

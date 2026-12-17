@@ -44,13 +44,21 @@ export class SipWebSocket extends SipTransport {
 
   answer(request) {
     const call = this.dialogs.get(request.header("Call-ID"));
-    if (request.method === "INVITE" && !call) return this.ring(request);
+    if (request.method === "INVITE") {
+      // The stack moving a call's media, such as once a transfer joins two
+      if (call) this.accept(call, request);
+      else this.ring(request);
+      return;
+    }
     if (request.method === "CANCEL" && call) {
       this.socket.send(response(request, 200, call.tag));
       this.cancelled(call);
       return;
     }
-    let status = this.answers[request.method];
+    // A NOTIFY in a call reports a transfer's progress, unlike the stack's
+    // own, such as voicemail's, which the client may refuse
+    let status = call && request.method === "NOTIFY" ? 200 : undefined;
+    status ??= this.answers[request.method];
     // Another user hanging up is part of the flow; the stack hanging up a
     // call to a service is not
     if (call && request.method === "BYE") {
@@ -68,21 +76,20 @@ export class SipWebSocket extends SipTransport {
     this.expected.push({ number, caller, decision });
   }
 
-  // A call nobody expects is declined
+  // A call nobody expects, such as one a transfer sends, rings unanswered
   ring(invite) {
-    const caller = callerOf(invite);
-    const index = this.expected.findIndex((call) => call.caller === caller);
-    if (index === -1) {
-      this.socket.send(response(invite, 486, random(8)));
-      return;
-    }
-    const [{ number, decision }] = this.expected.splice(index, 1);
     const call = SipWebSocketCall.received(invite);
-    this.calls.set(number, call);
     this.dialogs.set(call.callId, call);
-    check(call, { "sip incoming INVITE": () => true }, this.tags);
     this.socket.send(response(invite, 100, call.tag));
     this.socket.send(response(invite, 180, call.tag));
+    const caller = callerOf(invite);
+    const index = this.expected.findIndex(
+      (expected) => expected.caller === caller,
+    );
+    if (index === -1) return;
+    const [{ number, decision }] = this.expected.splice(index, 1);
+    this.calls.set(number, call);
+    check(call, { "sip incoming INVITE": () => true }, this.tags);
     if (decision === null) return;
     call.timer = setTimeout(
       () => this.decide(call, decision.status),
@@ -99,14 +106,17 @@ export class SipWebSocket extends SipTransport {
       return;
     }
     call.state = "up";
+    this.accept(call, call.invite);
+  }
+
+  accept(call, invite) {
     const headers = [
       this.contact,
       `Allow: ${ALLOW}`,
       "Content-Type: application/sdp",
     ];
-    this.socket.send(
-      response(call.invite, 200, call.tag, headers, call.answer()),
-    );
+    const description = call.answer(invite);
+    this.socket.send(response(invite, 200, call.tag, headers, description));
   }
 
   cancelled(call) {
@@ -123,6 +133,9 @@ export class SipWebSocket extends SipTransport {
     if (sent.message === "REGISTER") return this.register(sent.expires);
     if (sent.call === undefined) return false;
     if (sent.message === "BYE") return this.hangUp(sent.call);
+    if (sent.message === "REFER" && sent.replaces !== undefined) {
+      return this.transfer(sent.call, { replaces: sent.replaces });
+    }
     if (sent.message !== "INVITE") return false;
     if (sent.to !== undefined) return this.dial(sent.call, sent.to, false);
     return this.update(sent.call, sent.direction);
@@ -209,6 +222,24 @@ export class SipWebSocket extends SipTransport {
     return this.inCall(number, "re-INVITE", (call) =>
       this.invite(call, direction),
     );
+  }
+
+  // to: a user's number (blind), or replaces: the number of this agent's
+  // other call, which takes this one's place (attended)
+  transfer(number, { to, replaces }) {
+    return this.inCall(number, "REFER", (call) => {
+      const other = this.calls.get(replaces);
+      let target = `<sip:${to}@${this.domain}>`;
+      if (replaces !== undefined) {
+        const dialog = `${other.callId};to-tag=${other.remoteTag};from-tag=${other.tag}`;
+        target = `<${other.target}?Replaces=${encodeURIComponent(dialog)}>`;
+      }
+      return this.authenticated(call, "REFER", call.target, [
+        this.contact,
+        `Refer-To: ${target}`,
+        `Referred-By: <sip:${this.username}@${this.domain}>`,
+      ]);
+    });
   }
 
   hangUp(number) {
