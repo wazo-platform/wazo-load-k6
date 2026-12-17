@@ -245,8 +245,9 @@ class Replay {
     this.later(end, start, () => socket.close());
   }
 
-  // Registers as this replay's user, each REGISTER the client started at its
-  // recorded time; a retry answering a challenge is the agent's own
+  // Registers as this replay's user and places its calls, each request the
+  // client started at its recorded time; a retry answering a challenge and
+  // an ACK are the agent's own
   async sip(step, start, { round, shift, end }) {
     const url = await this.fill(step.sip, inUrl, round);
     const asIs = (text) => text;
@@ -265,11 +266,12 @@ class Replay {
       answers: recordedAnswers(step),
       tags: { flow: this.scenario },
     });
-    for (const { at, message, retry, expires } of step.send) {
-      if (message !== "REGISTER" || retry) continue;
-      this.later(at + shift, start, () => {
-        if (username && password) return agent.register(expires);
-        skipped.add(1, { name: "REGISTER" });
+    for (const sent of step.send) {
+      this.later(sent.at + shift, start, () => {
+        if (username && password) return agent.play(sent);
+        if (sent.message === "REGISTER" && !sent.retry) {
+          skipped.add(1, { name: "REGISTER" });
+        }
       });
     }
     this.later(end, start, () => agent.close());

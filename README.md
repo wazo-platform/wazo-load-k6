@@ -124,8 +124,8 @@ Members listen on host ports, so runs sharing a host need
 
 `scripts/on-demand/replay-flows.js` has users do what a client's recorded
 tests did. A traffic capture cuts a test run into a flows file, one flow
-per test: the requests, websocketd messages and SIP registrations the
-client sent, at their recorded pace.
+per test: the requests, websocketd messages, SIP registrations and calls
+the client sent, at their recorded pace.
 
 A flows file holds `tenantSettings`, the requests (`method`, `path`,
 `body`) that create the tenant settings the recording ran with, and
@@ -143,7 +143,10 @@ A flows file holds `tenantSettings`, the requests (`method`, `path`,
   - `sip`: the SIP websocket URL, with the line's `username` and
     `password` and the messages the client sent: each `REGISTER` with its
     `expires` is sent at its `at`, a `retry` answering a digest challenge
-    is left to the replay, which answers its own
+    is left to the replay, which answers its own. A request of a call the
+    client placed holds the call's number, `call`: its first `INVITE` the
+    number dialled, `to`, a re-`INVITE` its SDP `direction` (`sendonly`
+    holds, `sendrecv` resumes), then its `BYE`; each `ACK` is the replay's
 - `values`: where each `{vN}` in a path, body or frame comes from, a
   `path` in this replay's response to step `step`, or in websocketd event
   `event`. A list item is taken by position (`items[1].uuid`) or by one
@@ -205,8 +208,16 @@ On the SIP websocket, a replay registers and unregisters as the client did,
 and answers each request the stack sends with the status the client
 answered (`200` to an `OPTIONS`); an incoming call is not answered. Each
 registration is checked for a 2xx and timed in `sip_register_duration`,
-tagged `expires` `set` or `0`. A flow placing or taking calls only
-registers.
+tagged `expires` `set` or `0`.
+
+A replay places the calls the client placed to a service, such as `*10`,
+with a WebRTC offer whose media never flows: no ICE nor DTLS answers the
+stack. A call to another user waits for them to answer, and replayed users
+are not paired: it is counted in `sip_call_not_placed` and not placed. Each
+`INVITE`, re-`INVITE` and `BYE` is checked for a 2xx; the time to the call's
+answer is in `sip_call_setup_duration`. A call the stack hangs up before
+the client did is counted in `sip_call_dropped`, and its later requests
+fail their check.
 
 ## Benchmarks
 
