@@ -12,7 +12,7 @@ import { check } from "k6";
 import { Counter } from "k6/metrics";
 import { clearTimeout, setTimeout } from "k6/timers";
 import { WebSocket } from "k6/websockets";
-import { recordedAnswers, SipWebSocket } from "./sip-websocket.js";
+import { playSipStep } from "./sip-step.js";
 
 const PLACEHOLDER = /\{(v\d+)\}/g;
 // A recorded failure, such as a 404 from a directory backend the captured
@@ -245,38 +245,6 @@ class Replay {
     this.later(end, start, () => socket.close());
   }
 
-  // Registers as this replay's user and places its calls, each request the
-  // client started at its recorded time; a retry answering a challenge and
-  // an ACK are the agent's own
-  async sip(step, start, { round, shift, end }) {
-    const url = await this.fill(step.sip, inUrl, round);
-    const asIs = (text) => text;
-    const username =
-      step.username && (await this.fill(step.username, asIs, round));
-    const password =
-      step.password && (await this.fill(step.password, asIs, round));
-    if (url === null) {
-      skipped.add(1, { name: "sip" });
-      return;
-    }
-    const agent = new SipWebSocket(`wss://${this.engine}${url}`, {
-      domain: this.engine,
-      username,
-      password,
-      answers: recordedAnswers(step),
-      tags: { flow: this.scenario },
-    });
-    for (const sent of step.send) {
-      this.later(sent.at + shift, start, () => {
-        if (username && password) return agent.play(sent);
-        if (sent.message === "REGISTER" && !sent.retry) {
-          skipped.add(1, { name: "REGISTER" });
-        }
-      });
-    }
-    this.later(end, start, () => agent.close());
-  }
-
   later(atSeconds, start, run) {
     const delay = Math.max(0, start + atSeconds * 1000 - Date.now());
     return new Promise((done) => {
@@ -317,7 +285,7 @@ class Replay {
         };
         let play = () => this.rest(index, step, round);
         if (step.websocket) play = () => this.websocket(step, start, held);
-        if (step.sip) play = () => this.sip(step, start, held);
+        if (step.sip) play = () => playSipStep(this, step, start, held);
         runs.push(this.later(step.at + shift, start, play));
       }
     });
