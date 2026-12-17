@@ -30,7 +30,8 @@ function confd(method, url, body, headers) {
 }
 
 // Gives each user's lines the templates a WebRTC user gets, as confd's user
-// import does: the last one wins, so webrtc comes after global
+// import does: the last one wins, so webrtc comes after global. Returns each
+// user's uuid, extension and SIP endpoint.
 export function useWebRtcLines(engine, headers, tenant, users) {
   const api = `https://${engine}/api/confd/1.1`;
   const templates = confd("GET", `${api}/tenants/${tenant}`, null, headers);
@@ -40,12 +41,26 @@ export function useWebRtcLines(engine, headers, tenant, users) {
       { uuid: templates.json("webrtc_sip_template_uuid") },
     ],
   };
-  for (const { username, password } of users) {
+  return users.map(({ username, password }) => {
     const { uuid } = createToken(engine, username, password).metadata;
     const user = confd("GET", `${api}/users/${uuid}`, null, headers).json();
     for (const { endpoint_sip: endpoint } of user.lines) {
       if (!endpoint) continue;
       confd("PUT", `${api}/endpoints/sip/${endpoint.uuid}`, body, headers);
     }
-  }
+    const [line] = user.lines;
+    return {
+      uuid,
+      extension: line?.extensions?.[0]?.exten,
+      endpoint: line?.endpoint_sip?.uuid,
+    };
+  });
+}
+
+// What a client registers with
+export function sipCredentials(engine, headers, endpoint) {
+  const url = `https://${engine}/api/confd/1.1/endpoints/sip/${endpoint}`;
+  const options = confd("GET", url, null, headers).json("auth_section_options");
+  const option = (key) => options.find(([name]) => name === key)?.[1];
+  return { username: option("username"), password: option("password") };
 }

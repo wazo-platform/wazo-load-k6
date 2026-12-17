@@ -5,17 +5,22 @@
 
 import crypto from "k6/crypto";
 
-export const REASONS = {
+const REASONS = {
+  100: "Trying",
+  180: "Ringing",
   200: "OK",
   404: "Not Found",
   481: "Call/Transaction Does Not Exist",
   486: "Busy Here",
+  487: "Request Terminated",
+  603: "Decline",
 };
 
 export const random = (bytes) => crypto.hexEncode(crypto.randomBytes(bytes));
 
 export function parse(text) {
   const [head] = text.split("\r\n\r\n", 1);
+  const body = text.slice(head.length + 4);
   const [firstLine, ...lines] = head.split("\r\n");
   const headers = [];
   for (const line of lines) {
@@ -32,8 +37,25 @@ export function parse(text) {
     method: status ? null : firstLine.split(" ", 1)[0],
     headers,
     header,
+    body,
     cseq: /^(\d+)\s+(\w+)/.exec(header("CSeq") ?? "") ?? [],
   };
+}
+
+// tag: the answering side's, for a request that opens a dialog
+export function response(request, status, tag, headers = [], body = "") {
+  const copied = request.headers.filter(([name]) =>
+    ["via", "from", "call-id", "cseq"].includes(name.toLowerCase()),
+  );
+  const to = request.header("To");
+  const lines = [
+    `SIP/2.0 ${status} ${REASONS[status] ?? "Answer"}`,
+    ...copied.map(([name, value]) => `${name}: ${value}`),
+    `To: ${to.includes(";tag=") ? to : `${to};tag=${tag}`}`,
+    ...headers,
+    `Content-Length: ${body.length}`,
+  ];
+  return `${lines.join("\r\n")}\r\n\r\n${body}`;
 }
 
 function digestParams(challenge) {

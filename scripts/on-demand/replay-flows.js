@@ -8,7 +8,11 @@
 import exec from "k6/execution";
 import http from "k6/http";
 import { playFlow } from "../../modules/flows.js";
-import { createToken, useWebRtcLines } from "../../modules/wazo.js";
+import {
+  createToken,
+  sipCredentials,
+  useWebRtcLines,
+} from "../../modules/wazo.js";
 
 const engine = __ENV.WAZO_ENGINE;
 const flowsPath = __ENV.FLOWS;
@@ -88,6 +92,17 @@ export const options = {
 const onSipWebSocket = flows.some((flow) =>
   flow.steps.some((step) => step.sip),
 );
+// Each replayed user gets a peer for every other user its calls have: the
+// accounts after the replayed users'
+const partiesPerUser = Math.max(
+  0,
+  ...flows.flatMap((flow) =>
+    flow.steps
+      .filter((step) => step.sip)
+      .flatMap((step) => step.receive.concat(step.send))
+      .map((message) => message.party ?? 0),
+  ),
+);
 
 export function setup() {
   if (tenantSettings.length === 0 && !onSipWebSocket) return;
@@ -117,16 +132,28 @@ export function setup() {
     }
   }
   if (!onSipWebSocket) return;
-  const replayed = Array.from({ length: users }, (_, index) => ({
-    username: usernameTemplate.replaceAll("{i}", String(firstUser + index)),
-    password: userPassword,
+  const accounts = Array.from(
+    { length: users * (1 + partiesPerUser) },
+    (_, index) => ({
+      username: usernameTemplate.replaceAll("{i}", String(firstUser + index)),
+      password: userPassword,
+    }),
+  );
+  const lines = useWebRtcLines(engine, headers, tenant, accounts);
+  const peers = lines.slice(users).map((line) => ({
+    ...line,
+    ...sipCredentials(engine, headers, line.endpoint),
   }));
-  useWebRtcLines(engine, headers, tenant, replayed);
+  return {
+    extensions: lines.slice(0, users).map((line) => line.extension),
+    peers,
+  };
 }
 
-export default async function () {
+export default async function (data) {
   const iteration = exec.scenario.iterationInTest;
-  const user = firstUser + exec.vu.idInTest - 1;
+  const index = exec.vu.idInTest - 1;
+  const user = firstUser + index;
   const flow = flows[iteration % flows.length];
   await playFlow(
     flow,
@@ -135,6 +162,16 @@ export default async function () {
       username: usernameTemplate.replaceAll("{i}", String(user)),
       password: userPassword,
     },
-    { timeout: requestTimeout, repeat },
+    {
+      timeout: requestTimeout,
+      repeat,
+      sipAccounts: data && {
+        extension: data.extensions[index],
+        peers: data.peers.slice(
+          index * partiesPerUser,
+          (index + 1) * partiesPerUser,
+        ),
+      },
+    },
   );
 }

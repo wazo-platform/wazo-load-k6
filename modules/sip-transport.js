@@ -10,6 +10,8 @@ import { WebSocket } from "k6/websockets";
 import { authorization, parse, random } from "./sip-message.js";
 
 const ANSWER_WAIT_MS = 10000;
+// A call rings until answered: the stack's own ring timeout ends it sooner
+const RING_WAIT_MS = 120000;
 
 const pendingKey = (callId, cseq, method) => `${callId} ${cseq} ${method}`;
 
@@ -43,19 +45,24 @@ export class SipTransport {
     // A provisional answer: the final one follows
     if (!waiting || message.status < 200) return;
     this.pending.delete(key);
-    waiting(message);
+    clearTimeout(waiting.timer);
+    waiting.resolve(message);
   }
 
   // The final answer, or null when none came in time; an ACK gets none
   send(dialog, method, uri, headers, body = "") {
-    if (method !== "ACK") dialog.cseq += 1;
+    // A CANCEL belongs to the transaction of the INVITE it ends
+    const cancels = method === "CANCEL";
+    if (method !== "ACK" && !cancels) dialog.cseq += 1;
     const cseq = String(dialog.cseq);
+    const branch = cancels ? dialog.branch : `z9hG4bK-${random(8)}`;
+    if (method === "INVITE") dialog.branch = branch;
     const to = dialog.remoteTag
       ? `${dialog.to};tag=${dialog.remoteTag}`
       : dialog.to;
     const lines = [
       `${method} ${uri} SIP/2.0`,
-      `Via: SIP/2.0/WSS ${this.domain};branch=z9hG4bK-${random(8)};rport`,
+      `Via: SIP/2.0/WSS ${this.domain};branch=${branch};rport`,
       "Max-Forwards: 70",
       `From: <sip:${this.username}@${this.domain}>;tag=${dialog.tag}`,
       `To: ${to}`,
@@ -70,15 +77,16 @@ export class SipTransport {
       return Promise.resolve(null);
     }
     const key = pendingKey(dialog.callId, cseq, method);
+    const rings = method === "INVITE" && dialog.remoteTag === null;
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(key);
-        resolve(null);
-      }, ANSWER_WAIT_MS);
-      this.pending.set(key, (message) => {
-        clearTimeout(timer);
-        resolve(message);
-      });
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(key);
+          resolve(null);
+        },
+        rings ? RING_WAIT_MS : ANSWER_WAIT_MS,
+      );
+      this.pending.set(key, { resolve, timer });
       this.socket.send(text);
     });
   }
@@ -113,7 +121,13 @@ export class SipTransport {
     return this.queue;
   }
 
+  // A VU ends only once its timers have: an answer still awaited gets none
   close() {
+    for (const { resolve, timer } of this.pending.values()) {
+      clearTimeout(timer);
+      resolve(null);
+    }
+    this.pending.clear();
     this.socket.close();
   }
 }

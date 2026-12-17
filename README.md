@@ -143,10 +143,14 @@ A flows file holds `tenantSettings`, the requests (`method`, `path`,
   - `sip`: the SIP websocket URL, with the line's `username` and
     `password` and the messages the client sent: each `REGISTER` with its
     `expires` is sent at its `at`, a `retry` answering a digest challenge
-    is left to the replay, which answers its own. A request of a call the
-    client placed holds the call's number, `call`: its first `INVITE` the
-    number dialled, `to`, a re-`INVITE` its SDP `direction` (`sendonly`
-    holds, `sendrecv` resumes), then its `BYE`; each `ACK` is the replay's
+    is left to the replay, which answers its own. A message of a call,
+    placed or received, holds the call's number, `call`. The first `INVITE`
+    of a call holds its other user, `party` (from 1, one per user in the
+    flow), or the service dialled, `to`; a re-`INVITE` its SDP `direction`
+    (`sendonly` holds, `sendrecv` resumes). The first final answer to that
+    `INVITE` by the side that did not place the call holds `call` too. The
+    messages `receive`d hold what a party did: its `INVITE`, `CANCEL` and
+    `BYE`. Each `ACK` is the replay's
 - `values`: where each `{vN}` in a path, body or frame comes from, a
   `path` in this replay's response to step `step`, or in websocketd event
   `event`. A list item is taken by position (`items[1].uuid`) or by one
@@ -162,8 +166,11 @@ tenant, as written, and any answer but a 2xx stops the run: the stack must
 not have these settings yet. When a flow uses the SIP websocket, each
 replayed user's lines then get the tenant's `global` and `webrtc` SIP
 templates, as a WebRTC user's do: without them, the stack sends no request
-to a websocket contact and refuses a WebRTC offer. This takes
-`WAZO_ADMIN_USERNAME` and `WAZO_ADMIN_PASSWORD`.
+to a websocket contact and refuses a WebRTC offer. So do the lines of their
+peers: each replayed user gets one for each `party` its flows' calls have,
+at most, taken from the users after the replayed ones, so the stack needs
+`USERS` × (1 + parties) users. This takes `WAZO_ADMIN_USERNAME` and
+`WAZO_ADMIN_PASSWORD`.
 
 An iteration is one session: the steps before `body` play once, then the
 body `REPEAT` times back to back on the same login and websocketd
@@ -209,18 +216,25 @@ bytes (`flow_ws_received_bytes`).
 
 On the SIP websocket, a replay registers and unregisters as the client did,
 and answers each request the stack sends with the status the client
-answered (`200` to an `OPTIONS`); an incoming call is not answered. Each
+answered (`200` to an `OPTIONS`). Each
 registration is checked for a 2xx and timed in `sip_register_duration`,
 tagged `expires` `set` or `0`.
 
-A replay places the calls the client placed to a service, such as `*10`,
-with a WebRTC offer whose media never flows: no ICE nor DTLS answers the
-stack. A call to another user waits for them to answer, and replayed users
-are not paired: it is counted in `sip_call_not_placed` and not placed. Each
-`INVITE`, re-`INVITE` and `BYE` is checked for a 2xx; the time to the call's
-answer is in `sip_call_setup_duration`. A call the stack hangs up before
-the client did is counted in `sip_call_dropped`, and its later requests
-fail their check.
+A replay places the calls the client placed, with a WebRTC offer whose
+media never flows: no ICE nor DTLS answers the stack. A call to a service,
+such as `*10`, is checked for a 2xx, and the time to its answer is in
+`sip_call_setup_duration`. A call the stack hangs up before the client did
+is counted in `sip_call_dropped`, and its later requests fail their check.
+
+Each `party` is played by a peer, another user registered on its own SIP
+websocket for the step, tagged `agent` `peer`. The peer sends what the
+client received from that party: it calls the replayed user's extension,
+cancels and hangs up when the party did, and answers a call the client
+placed as the party did, as long after its `INVITE`. The replayed user
+answers a call as the client did: it rings (`180`), then takes it (`200`)
+or declines it as long after its arrival. A call to a party is checked for
+a final answer; an expected call is checked for arriving
+(`sip incoming INVITE`). Each re-`INVITE` and `BYE` is checked for a 2xx.
 
 ## Benchmarks
 

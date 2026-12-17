@@ -61,8 +61,11 @@ function at(json, path) {
 }
 
 class Replay {
-  constructor(flow, engine, credentials, timeout) {
+  constructor(flow, engine, credentials, { timeout, sipAccounts }) {
     this.flow = flow;
+    // This user's extension, and the peers that play the other users of its
+    // calls: {uuid, extension, username, password}
+    this.sipAccounts = sipAccounts;
     this.engine = engine;
     this.credentials = credentials;
     this.timeout = timeout;
@@ -299,6 +302,12 @@ class Replay {
   }
 }
 
-export function playFlow(flow, engine, credentials, { timeout, repeat = 1 }) {
-  return new Replay(flow, engine, credentials, timeout).play(repeat);
+export function playFlow(
+  flow,
+  engine,
+  credentials,
+  { timeout, repeat = 1, sipAccounts },
+) {
+  const options = { timeout, sipAccounts };
+  return new Replay(flow, engine, credentials, options).play(repeat);
 }
