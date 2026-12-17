@@ -124,8 +124,8 @@ Members listen on host ports, so runs sharing a host need
 
 `scripts/on-demand/replay-flows.js` has users do what a client's recorded
 tests did. A traffic capture cuts a test run into a flows file, one flow
-per test: the requests and websocketd messages the client sent, at their
-recorded pace.
+per test: the requests, websocketd messages and SIP registrations the
+client sent, at their recorded pace.
 
 A flows file holds `tenantSettings`, the requests (`method`, `path`,
 `body`) that create the tenant settings the recording ran with, and
@@ -140,7 +140,10 @@ A flows file holds `tenantSettings`, the requests (`method`, `path`,
     and `login` on the one that creates the token
   - `websocket`: the websocketd URL, with the frames to `send`, each at its
     own `at`
-  - `sip`: where the client registered, not replayed
+  - `sip`: the SIP websocket URL, with the line's `username` and
+    `password` and the messages the client sent: each `REGISTER` with its
+    `expires` is sent at its `at`, a `retry` answering a digest challenge
+    is left to the replay, which answers its own
 - `values`: where each `{vN}` in a path, body or frame comes from, a
   `path` in this replay's response to step `step`, or in websocketd event
   `event`. A list item is taken by position (`items[1].uuid`) or by one
@@ -196,7 +199,14 @@ A step whose value never came is skipped and counted (`flow_skipped`),
 such as a contact list shorter than the recorded one; a websocketd event
 that never came is counted in `flow_event_lost`. Every websocketd message
 received is counted by event name, in messages (`flow_ws_received`) and
-bytes (`flow_ws_received_bytes`). SIP is not replayed.
+bytes (`flow_ws_received_bytes`).
+
+On the SIP websocket, a replay registers and unregisters as the client did,
+and answers each request the stack sends with the status the client
+answered (`200` to an `OPTIONS`); an incoming call is not answered. Each
+registration is checked for a 2xx and timed in `sip_register_duration`,
+tagged `expires` `set` or `0`. A flow placing or taking calls only
+registers.
 
 ## Benchmarks
 
