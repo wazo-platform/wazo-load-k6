@@ -8,7 +8,7 @@
 import exec from "k6/execution";
 import http from "k6/http";
 import { playFlow } from "../../modules/flows.js";
-import { createToken } from "../../modules/wazo.js";
+import { createToken, useWebRtcLines } from "../../modules/wazo.js";
 
 const engine = __ENV.WAZO_ENGINE;
 const flowsPath = __ENV.FLOWS;
@@ -83,14 +83,20 @@ export const options = {
   },
 };
 
+// A client on the SIP websocket has a WebRTC line: wss contacts, and the
+// DTLS offers its calls send
+const onSipWebSocket = flows.some((flow) =>
+  flow.steps.some((step) => step.sip),
+);
+
 export function setup() {
-  if (tenantSettings.length === 0) return;
+  if (tenantSettings.length === 0 && !onSipWebSocket) return;
   const admin = __ENV.WAZO_ADMIN_USERNAME;
   const adminPassword = __ENV.WAZO_ADMIN_PASSWORD;
   if (!admin || !adminPassword) {
-    const paths = tenantSettings.map(({ path }) => path);
     throw new Error(
-      `WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to create ${paths}`,
+      "WAZO_ADMIN_USERNAME and WAZO_ADMIN_PASSWORD are required to set up " +
+        "the tenant settings and the users' WebRTC lines",
     );
   }
   const username = usernameTemplate.replaceAll("{i}", String(firstUser));
@@ -110,6 +116,12 @@ export function setup() {
       throw new Error(`${method} ${path}: HTTP ${response.status}`);
     }
   }
+  if (!onSipWebSocket) return;
+  const replayed = Array.from({ length: users }, (_, index) => ({
+    username: usernameTemplate.replaceAll("{i}", String(firstUser + index)),
+    password: userPassword,
+  }));
+  useWebRtcLines(engine, headers, tenant, replayed);
 }
 
 export default async function () {

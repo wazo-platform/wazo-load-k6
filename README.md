@@ -159,8 +159,11 @@ retry after a conflict; two reads overlap as recorded.
 
 Before the load, each request of `tenantSettings` is sent in the users'
 tenant, as written, and any answer but a 2xx stops the run: the stack must
-not have these settings yet. This takes `WAZO_ADMIN_USERNAME` and
-`WAZO_ADMIN_PASSWORD`.
+not have these settings yet. When a flow uses the SIP websocket, each
+replayed user's lines then get the tenant's `global` and `webrtc` SIP
+templates, as a WebRTC user's do: without them, the stack sends no request
+to a websocket contact and refuses a WebRTC offer. This takes
+`WAZO_ADMIN_USERNAME` and `WAZO_ADMIN_PASSWORD`.
 
 An iteration is one session: the steps before `body` play once, then the
 body `REPEAT` times back to back on the same login and websocketd

@@ -18,3 +18,34 @@ export function createToken(engine, username, password) {
   }
   return response.json("data");
 }
+
+function confd(method, url, body, headers) {
+  const response = http.request(method, url, body && JSON.stringify(body), {
+    headers,
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`${method} ${url}: HTTP ${response.status}`);
+  }
+  return response;
+}
+
+// Gives each user's lines the templates a WebRTC user gets, as confd's user
+// import does: the last one wins, so webrtc comes after global
+export function useWebRtcLines(engine, headers, tenant, users) {
+  const api = `https://${engine}/api/confd/1.1`;
+  const templates = confd("GET", `${api}/tenants/${tenant}`, null, headers);
+  const body = {
+    templates: [
+      { uuid: templates.json("global_sip_template_uuid") },
+      { uuid: templates.json("webrtc_sip_template_uuid") },
+    ],
+  };
+  for (const { username, password } of users) {
+    const { uuid } = createToken(engine, username, password).metadata;
+    const user = confd("GET", `${api}/users/${uuid}`, null, headers).json();
+    for (const { endpoint_sip: endpoint } of user.lines) {
+      if (!endpoint) continue;
+      confd("PUT", `${api}/endpoints/sip/${endpoint.uuid}`, body, headers);
+    }
+  }
+}
