@@ -4,9 +4,7 @@
 // A call placed on a SIP websocket: its dialog, and a WebRTC offer whose
 // media never flows, since a load test has no peer connection
 
-import crypto from "k6/crypto";
-
-const random = (bytes) => crypto.hexEncode(crypto.randomBytes(bytes));
+import { random } from "./sip-message.js";
 
 export class SipWebSocketCall {
   constructor(to, domain) {
